@@ -42,8 +42,8 @@ namespace PCClean
 
     internal static class BuildInfo
     {
-        // Beta 阶段主版本固定为 0；次版本对应已保留的功能更新轮次，修订号用于同一轮内修复。
-        public const string Version = "v1.18.1";
+        // Beta 阶段版本号按功能更新轮次递增；修订号用于同一轮内的修复。
+        public const string Version = "v1.19.0";
         public const string ProductName = "PC Clean BETA";
         public static string Display { get { return ProductName + " " + Version; } }
     }
@@ -1735,10 +1735,17 @@ namespace PCClean
             t = new Target(); t.Name = "Windows 更新缓存"; t.NeedAdmin = true; t.Paths.Add(@"C:\Windows\SoftwareDistribution\Download"); list.Add(t);
 
             t = new Target(); t.Name = "DirectX 着色器缓存"; t.Paths.Add(Path.Combine(LocalAppData(), @"D3DSCache")); list.Add(t);
+        // 显卡厂商缓存只在对应硬件/驱动存在、或缓存目录确实生成过时列出，
+        // 避免给 AMD/Intel 等没有 NVIDIA 显卡的电脑显示无关项目。
+        string nvDx = Path.Combine(LocalAppData(), @"NVIDIA\DXCache");
+        string nvGl = Path.Combine(LocalAppData(), @"NVIDIA\GLCache");
+        if (GpuVendorPresent("nvidia") || DirectoryExistsAny(nvDx, nvGl))
+        {
             t = new Target(); t.Name = "NVIDIA 着色器缓存";
-            t.Paths.Add(Path.Combine(LocalAppData(), @"NVIDIA\DXCache"));
-            t.Paths.Add(Path.Combine(LocalAppData(), @"NVIDIA\GLCache"));
+            t.Paths.Add(nvDx);
+            t.Paths.Add(nvGl);
             list.Add(t);
+        }
 
             t = new Target(); t.Name = "缩略图缓存"; t.ThumbOnly = true;
             t.Paths.Add(Path.Combine(LocalAppData(), @"Microsoft\Windows\Explorer"));
@@ -1782,6 +1789,49 @@ namespace PCClean
         private static string LocalAppData()
         {
             return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        }
+
+        private static bool DirectoryExistsAny(params string[] paths)
+        {
+            if (paths == null) return false;
+            foreach (string p in paths)
+            {
+                try { if (!string.IsNullOrEmpty(p) && Directory.Exists(p)) return true; }
+                catch { }
+            }
+            return false;
+        }
+
+        // 从显卡设备类注册表读取 DriverDesc / ProviderName，判断是否装过某厂商驱动。
+        private static bool GpuVendorPresent(string keyword)
+        {
+            if (string.IsNullOrEmpty(keyword)) return false;
+            try
+            {
+                const string gpuClass = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+                using (Microsoft.Win32.RegistryKey root = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(gpuClass))
+                {
+                    if (root == null) return false;
+                    foreach (string sub in root.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using (Microsoft.Win32.RegistryKey k = root.OpenSubKey(sub))
+                            {
+                                if (k == null) continue;
+                                string desc = k.GetValue("DriverDesc") as string;
+                                string provider = k.GetValue("ProviderName") as string;
+                                if ((desc != null && desc.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                                    (provider != null && provider.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0))
+                                    return true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static long Measure(Target t)
